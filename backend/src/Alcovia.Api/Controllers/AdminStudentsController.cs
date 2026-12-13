@@ -222,6 +222,46 @@ public class AdminStudentsController(
         return Ok(new { resolved = true });
     }
 
+    // ---------------- Sessions (Stage 6) ----------------
+
+    [HttpGet("students/{id:guid}/sessions")]
+    public async Task<IActionResult> Sessions(Guid id)
+    {
+        var items = await db.Sessions.AsNoTracking().Where(x => x.StudentId == id).OrderByDescending(x => x.ScheduledAt).ToListAsync();
+        return Ok(items);
+    }
+
+    public record ScheduleSessionRequest(SessionKind Kind, string Title, DateTime ScheduledAtUtc);
+
+    /// <summary>In production sessions come from the class/mentor calendar; this lets ops add one by hand.</summary>
+    [HttpPost("students/{id:guid}/sessions")]
+    public async Task<IActionResult> ScheduleSession(Guid id, ScheduleSessionRequest req)
+    {
+        var student = await db.Students.FirstOrDefaultAsync(s => s.Id == id) ?? throw new AppException(404, "Student not found");
+        if (string.IsNullOrWhiteSpace(req.Title)) throw new AppException(400, "Title is required");
+        var at = DateTime.SpecifyKind(req.ScheduledAtUtc.ToUniversalTime(), DateTimeKind.Utc);
+        var session = new Session { StudentId = student.Id, Kind = req.Kind, Title = req.Title.Trim(), ScheduledAt = at };
+        db.Sessions.Add(session);
+        db.AuditEntries.Add(new AuditEntry { StudentId = id, Actor = Actor, Action = "session_scheduled", Detail = $"{req.Kind} '{session.Title}'", At = clock.UtcNow });
+        await db.SaveChangesAsync();
+        return Ok(session);
+    }
+
+    public record SessionStatusRequest(SessionStatus Status);
+
+    [HttpPost("sessions/{sessionId:guid}/status")]
+    public async Task<IActionResult> SetSessionStatus(Guid sessionId, SessionStatusRequest req)
+    {
+        // "Missed" is decided by the engagement monitor, which also notifies everyone; ops only confirm attendance.
+        if (req.Status == SessionStatus.Missed)
+            throw new AppException(400, "Not allowed", "Sessions are marked missed automatically after the grace period.");
+        var session = await db.Sessions.FirstOrDefaultAsync(x => x.Id == sessionId) ?? throw new AppException(404, "Session not found");
+        session.Status = req.Status;
+        db.AuditEntries.Add(new AuditEntry { StudentId = session.StudentId, Actor = Actor, Action = $"session_marked_{req.Status.ToString().ToLowerInvariant()}", Detail = session.Title, At = clock.UtcNow });
+        await db.SaveChangesAsync();
+        return Ok(session);
+    }
+
     // ---------------- Needs attention ----------------
 
     [HttpGet("needs-attention")]

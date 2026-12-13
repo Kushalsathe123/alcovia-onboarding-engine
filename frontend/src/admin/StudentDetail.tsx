@@ -2,14 +2,14 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { newIdempotencyKey, staff } from "../api/client";
-import type { Cro, NotificationDto, StudentDetail, TimelineItem } from "../api/types";
+import type { Cro, NotificationDto, SessionDto, StudentDetail, TimelineItem } from "../api/types";
 import { Linkify } from "../components/Linkify";
 import { duration, fromNow, humanize, ist } from "../lib/format";
 import { ErrorBox, Loading, Pill, StagePill, StatusPill } from "../components/ui";
 
 export default function StudentDetailPage() {
   const { id } = useParams();
-  const [tab, setTab] = useState<"timeline" | "messages" | "answers">("timeline");
+  const [tab, setTab] = useState<"timeline" | "messages" | "answers" | "sessions">("timeline");
   const detail = useQuery({
     queryKey: ["student", id],
     queryFn: () => staff.get<{ serverNow: string; student: StudentDetail }>(`/api/v1/admin/students/${id}`),
@@ -99,15 +99,16 @@ export default function StudentDetailPage() {
 
       <div className="card">
         <div className="tabs">
-          {(["timeline", "messages", "answers"] as const).map((t) => (
+          {(["timeline", "messages", "answers", "sessions"] as const).map((t) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-              {t === "timeline" ? "Timeline" : t === "messages" ? "Notification history" : "Onboarding answers"}
+              {t === "timeline" ? "Timeline" : t === "messages" ? "Notification history" : t === "answers" ? "Onboarding answers" : "Classes & sessions"}
             </button>
           ))}
         </div>
         {tab === "timeline" && <Timeline id={s.id} />}
         {tab === "messages" && <Messages id={s.id} />}
         {tab === "answers" && <Answers id={s.id} />}
+        {tab === "sessions" && <Sessions id={s.id} serverNow={serverNow} active={s.stage === "Active"} />}
       </div>
     </div>
   );
@@ -260,5 +261,62 @@ function Answers({ id }: { id: string }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** "2026-12-13T19:30" typed as IST wall-clock time -> UTC ISO string. */
+function istInputToUtc(v: string) {
+  return new Date(`${v}:00+05:30`).toISOString();
+}
+
+function utcToIstInput(utc: string) {
+  const d = new Date(new Date(utc).getTime() + 330 * 60_000);
+  return d.toISOString().slice(0, 16);
+}
+
+function Sessions({ id, serverNow, active }: { id: string; serverNow: string; active: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["sessions", id], queryFn: () => staff.get<SessionDto[]>(`/api/v1/admin/students/${id}/sessions`), refetchInterval: 4000 });
+  const [form, setForm] = useState({ kind: "Mentor", title: "", at: utcToIstInput(new Date(new Date(serverNow).getTime() + 3 * 3600_000).toISOString()) });
+  const act = useMutation({
+    mutationFn: async (fn: () => Promise<unknown>) => fn(),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+
+  return (
+    <div className="stack">
+      <ErrorBox error={act.error} />
+      {!active && <div className="muted small">Session nudges run once the student is Active.</div>}
+      <div className="row">
+        <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+          <option value="Mentor">Mentor session</option>
+          <option value="Class">Class</option>
+        </select>
+        <input placeholder="Title, e.g. Weekly mentor check-in" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+        <input type="datetime-local" value={form.at} onChange={(e) => setForm({ ...form, at: e.target.value })} />
+        <span className="muted small">IST</span>
+        <button className="secondary" disabled={!form.title.trim() || !form.at} onClick={() => act.mutate(async () => {
+          await staff.post(`/api/v1/admin/students/${id}/sessions`, { kind: form.kind, title: form.title, scheduledAtUtc: istInputToUtc(form.at) });
+          setForm({ ...form, title: "" });
+        })}>Schedule</button>
+      </div>
+      {!q.data ? <Loading /> : q.data.length === 0 ? <div className="muted">No sessions yet.</div> : (
+        <table>
+          <thead><tr><th>When</th><th>Session</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {q.data.map((x) => (
+              <tr key={x.id}>
+                <td className="small">{ist(x.scheduledAt)}<div className="muted">{fromNow(x.scheduledAt, serverNow)}</div></td>
+                <td>{x.kind === "Mentor" ? "Mentor session" : "Class"}: <strong>{x.title}</strong></td>
+                <td><Pill tone={x.status === "Missed" ? "bad" : x.status === "Attended" ? "good" : ""}>{x.status}</Pill></td>
+                <td className="row">
+                  {x.status !== "Attended" && <button className="small secondary" onClick={() => act.mutate(() => staff.post(`/api/v1/admin/sessions/${x.id}/status`, { status: "Attended" }))}>Mark attended</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

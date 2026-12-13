@@ -162,6 +162,18 @@ export interface EngineSettings {
   dailyLogStudentNudgeAt: string;
   dailyLogParentNudgeAt: string;
   dailyLogEscalateAfterMissedDays: number;
+  sessionRulesEnabled: boolean;
+  sessionReminderHoursBefore: number;
+  sessionMissedGraceMinutes: number;
+}
+
+export interface SessionDto {
+  id: string;
+  studentId: string;
+  kind: "Class" | "Mentor";
+  title: string;
+  scheduledAt: string;
+  status: "Scheduled" | "Attended" | "Missed";
 }
 
 export interface MessageTemplate {

@@ -38,6 +38,11 @@ public sealed class EngineSettings
     public string DailyLogParentNudgeAt { get; set; } = "09:00";
     public int DailyLogEscalateAfterMissedDays { get; set; } = 3;
 
+    // Stage 6: class and mentor sessions
+    public bool SessionRulesEnabled { get; set; } = true;
+    public double SessionReminderHoursBefore { get; set; } = 2;
+    public int SessionMissedGraceMinutes { get; set; } = 30;
+
     public QuietHoursWindow Window() => QuietHoursWindow.Create(TimeZone, SendWindowStart, SendWindowEnd);
 
     public double IntervalHoursFor(Stage stage) =>
@@ -57,6 +62,8 @@ public sealed class EngineSettings
         if (ParentFormLinkDays is < 1 or > 60 || AppLinkDays is < 1 or > 60) e.Add("Link expiry must be 1 to 60 days.");
         if (DeferredJitterMinutes is < 0 or > 120) e.Add("Jitter must be 0 to 120 minutes.");
         if (DailyLogEscalateAfterMissedDays is < 1 or > 30) e.Add("Missed-days escalation must be 1 to 30.");
+        if (SessionReminderHoursBefore is < 0.25 or > 48) e.Add("Session reminder must be 0.25 to 48 hours before.");
+        if (SessionMissedGraceMinutes is < 0 or > 240) e.Add("Session missed grace must be 0 to 240 minutes.");
         return e;
     }
 }

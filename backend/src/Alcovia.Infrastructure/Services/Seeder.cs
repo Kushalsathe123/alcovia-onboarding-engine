@@ -109,7 +109,22 @@ public static class Seeder
             "Hi {{parent_name}}, {{student_first_name}} didn't log their study for {{date}}. A gentle nudge helps keep the streak going."),
         T("cro_engagement_escalation", "Stage 6: repeated inactivity escalated to the CRO",
             "Inactive: {{student_name}}",
-            "{{student_name}}: {{reason}} Last log: {{last_log}}. Parent: {{parent_name}}, {{parent_phone}}.")
+            "{{student_name}}: {{reason}} Last log: {{last_log}}. Parent: {{parent_name}}, {{parent_phone}}."),
+        T("session_reminder_student", "Stage 6: upcoming class or mentor session",
+            null,
+            "Hi {{student_first_name}}, your {{session_kind}} \"{{session_title}}\" starts at {{session_time}}. See you there!"),
+        T("session_reminder_parent", "Stage 6: parent told about an upcoming session",
+            "Upcoming {{session_kind}} for {{student_first_name}}",
+            "Hi {{parent_name}}, {{student_first_name}} has a {{session_kind}} \"{{session_title}}\" at {{session_time}}."),
+        T("session_missed_student", "Stage 6: session missed",
+            null,
+            "Hi {{student_first_name}}, we missed you at your {{session_kind}} \"{{session_title}}\" ({{session_time}}). Reply to reschedule with {{cro_name}}."),
+        T("session_missed_parent", "Stage 6: parent told a session was missed",
+            "{{student_first_name}} missed a {{session_kind}}",
+            "Hi {{parent_name}}, {{student_first_name}} missed the {{session_kind}} \"{{session_title}}\" at {{session_time}}. {{cro_name}} will help reschedule."),
+        T("cro_session_missed", "Stage 6: CRO told a session was missed",
+            "Missed {{session_kind}}: {{student_name}}",
+            "{{student_name}} missed the {{session_kind}} \"{{session_title}}\" at {{session_time}}. Parent: {{parent_name}}, {{parent_phone}}. Please reschedule.")
     };
 
     private static MessageTemplate T(string key, string description, string? subject, string body) =>

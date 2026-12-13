@@ -15,6 +15,7 @@ namespace Alcovia.Infrastructure.Workers;
 ///
 /// Built rules:  daily log missing -> student at 19:00 IST; still missing next day -> parent at 09:00;
 ///               N consecutive missed days -> CRO escalation with context.
+///               Class/mentor session upcoming -> student + parent; not attended after grace -> student, parent, CRO.
 /// </summary>
 public sealed class EngagementMonitor(IServiceScopeFactory scopes, WorkerSignal signal, ILogger<EngagementMonitor> log) : BackgroundService
 {
@@ -43,19 +44,72 @@ public sealed class EngagementRules(IClock clock, SettingsService settings, Pipe
     public async Task<int> EvaluateAllAsync(AppDbContext db, CancellationToken ct)
     {
         var (cfg, _) = await settings.GetAsync(db, ct);
-        if (!cfg.DailyLogRulesEnabled) return 0;
-
-        var students = await db.Students.Include(s => s.Parent).Include(s => s.Cro)
-            .Where(s => s.Stage == Stage.Active && !s.AutomationPaused && s.ActivatedAt != null)
-            .ToListAsync(ct);
-
         var created = 0;
-        foreach (var s in students)
+
+        if (cfg.DailyLogRulesEnabled)
         {
-            created += await EvaluateDailyLogAsync(db, s, cfg, ct);
+            var students = await db.Students.Include(s => s.Parent).Include(s => s.Cro)
+                .Where(s => s.Stage == Stage.Active && !s.AutomationPaused && s.ActivatedAt != null)
+                .ToListAsync(ct);
+            foreach (var s in students)
+                created += await EvaluateDailyLogAsync(db, s, cfg, ct);
         }
+
+        if (cfg.SessionRulesEnabled) created += await EvaluateSessionsAsync(db, cfg, ct);
+
         if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync(ct);
         return created;
+    }
+
+    /// <summary>
+    /// Class / mentor sessions. Upcoming within the reminder window -> remind student and parent (once).
+    /// Still not marked attended after the grace period -> mark Missed, notify student, parent and CRO (once).
+    /// </summary>
+    private async Task<int> EvaluateSessionsAsync(AppDbContext db, EngineSettings cfg, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var window = cfg.Window();
+        var remindFrom = now.AddHours(cfg.SessionReminderHoursBefore);
+        var missedBefore = now.AddMinutes(-cfg.SessionMissedGraceMinutes);
+
+        var sessions = await db.Sessions
+            .Where(x => x.Status == SessionStatus.Scheduled && x.ScheduledAt <= remindFrom)
+            .Join(db.Students.Where(s => s.Stage == Stage.Active && !s.AutomationPaused), x => x.StudentId, s => s.Id, (x, s) => x)
+            .ToListAsync(ct);
+        if (sessions.Count == 0) return 0;
+
+        var ids = sessions.Select(x => x.StudentId).Distinct().ToList();
+        var students = await db.Students.Include(s => s.Parent).Include(s => s.Cro)
+            .Where(s => ids.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
+
+        var before = db.Notifications.Local.Count;
+        foreach (var x in sessions)
+        {
+            var s = students[x.StudentId];
+            var model = new Dictionary<string, string>
+            {
+                ["session_kind"] = x.Kind == SessionKind.Mentor ? "mentor session" : "class",
+                ["session_title"] = x.Title,
+                ["session_time"] = window.ToLocal(x.ScheduledAt).ToString("dd MMM, hh:mm tt") + " IST"
+            };
+
+            if (x.ScheduledAt <= missedBefore)
+            {
+                x.Status = SessionStatus.Missed;
+                var key = $"{x.Id}:session_missed";
+                await outbox.EnqueueAsync(db, new OutboxRequest(s, Recipient.Student, "session_missed_student", key, cfg, model));
+                await outbox.EnqueueAsync(db, new OutboxRequest(s, Recipient.Parent, "session_missed_parent", key, cfg, model));
+                await outbox.EnqueueAsync(db, new OutboxRequest(s, Recipient.Cro, "cro_session_missed", key, cfg, model));
+                pipeline.Audit(db, s.Id, "system", "session_missed", $"{model["session_kind"]} '{x.Title}' at {model["session_time"]}");
+            }
+            else if (now < x.ScheduledAt)
+            {
+                var key = $"{x.Id}:session_reminder";
+                await outbox.EnqueueAsync(db, new OutboxRequest(s, Recipient.Student, "session_reminder_student", key, cfg, model));
+                await outbox.EnqueueAsync(db, new OutboxRequest(s, Recipient.Parent, "session_reminder_parent", key, cfg, model));
+            }
+        }
+        return db.Notifications.Local.Count - before;
     }
 
     private async Task<int> EvaluateDailyLogAsync(AppDbContext db, Student s, EngineSettings cfg, CancellationToken ct)

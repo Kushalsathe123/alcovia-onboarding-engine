@@ -187,4 +187,66 @@ public class EngineTests
         Assert.Equal(NotificationStatus.Delivered, n.Status);
         Assert.Single(n.AttemptLog);
     }
+
+    [Fact]
+    public async Task Session_is_reminded_once_then_marked_missed_and_cro_told_once()
+    {
+        await using var f = new EngineFixture();
+        await f.SetIstAsync(Ist(12, 9));
+        var r = await f.EnrollAsync("pay_session");
+        var sessionAt = await f.WithDb(async (db, sp) =>
+        {
+            var s = await db.Students.SingleAsync(x => x.Id == r.StudentId);
+            s.Stage = Stage.Active;
+            s.ActivatedAt = sp.GetRequiredService<IClock>().UtcNow;
+            var w = QuietHoursWindow.Create("Asia/Kolkata", "08:00", "20:00");
+            var at = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(Ist(12, 15), DateTimeKind.Unspecified), w.Zone);
+            db.Sessions.Add(new Session { StudentId = s.Id, Kind = SessionKind.Mentor, Title = "Check-in", ScheduledAt = at });
+            await db.SaveChangesAsync();
+            return at;
+        });
+
+        Task<int> Evaluate() => f.WithDb((db, sp) => sp.GetRequiredService<EngagementRules>().EvaluateAllAsync(db, CancellationToken.None));
+        Task<List<string>> Keys(string template) => f.WithDb((db, _) =>
+            db.Notifications.Where(n => n.StudentId == r.StudentId && n.TemplateKey == template).Select(n => n.DedupeKey).ToListAsync());
+
+        await f.SetIstAsync(Ist(12, 12));   // 3 h before: too early
+        await Evaluate();
+        Assert.Empty(await Keys("session_reminder_parent"));
+
+        await f.SetIstAsync(Ist(12, 13, 30));   // inside the 2 h reminder window
+        await Evaluate();
+        await Evaluate();
+        Assert.Single(await Keys("session_reminder_parent"));
+
+        await f.SetIstAsync(Ist(12, 15, 31));   // past start + 30 min grace, never marked attended
+        await Evaluate();
+        await Evaluate();
+        Assert.Single(await Keys("cro_session_missed"));
+        Assert.Single(await Keys("session_missed_parent"));
+        var status = await f.WithDb((db, _) => db.Sessions.Where(x => x.StudentId == r.StudentId).Select(x => x.Status).SingleAsync());
+        Assert.Equal(SessionStatus.Missed, status);
+    }
+
+    [Fact]
+    public async Task Attended_session_is_not_marked_missed()
+    {
+        await using var f = new EngineFixture();
+        await f.SetIstAsync(Ist(14, 9));
+        var r = await f.EnrollAsync("pay_attended");
+        await f.WithDb(async (db, sp) =>
+        {
+            var s = await db.Students.SingleAsync(x => x.Id == r.StudentId);
+            s.Stage = Stage.Active;
+            s.ActivatedAt = sp.GetRequiredService<IClock>().UtcNow;
+            db.Sessions.Add(new Session { StudentId = s.Id, Kind = SessionKind.Class, Title = "Maths", Status = SessionStatus.Attended,
+                ScheduledAt = sp.GetRequiredService<IClock>().UtcNow.AddHours(1) });
+            await db.SaveChangesAsync();
+            return true;
+        });
+        await f.SetIstAsync(Ist(14, 12));
+        await f.WithDb((db, sp) => sp.GetRequiredService<EngagementRules>().EvaluateAllAsync(db, CancellationToken.None));
+        var missed = await f.WithDb((db, _) => db.Notifications.CountAsync(n => n.StudentId == r.StudentId && n.TemplateKey.StartsWith("session_")));
+        Assert.Equal(0, missed);
+    }
 }

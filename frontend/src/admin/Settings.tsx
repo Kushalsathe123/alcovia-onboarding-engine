@@ -95,6 +95,19 @@ export default function SettingsPage() {
           <label>Escalate to CRO after missed days<input type="number" value={s.dailyLogEscalateAfterMissedDays} onChange={num("dailyLogEscalateAfterMissedDays")} /></label>
         </div>
       </div>
+
+      <div className="card stack">
+        <h2>Engagement (Stage 6): classes and mentor sessions</h2>
+        <label className="inline">
+          <input type="checkbox" checked={s.sessionRulesEnabled} onChange={(e) => setS({ ...s, sessionRulesEnabled: e.target.checked })} />
+          Session rules enabled
+        </label>
+        <div className="form-grid">
+          <label>Remind student and parent (hours before)<input type="number" step="0.25" value={s.sessionReminderHoursBefore} onChange={num("sessionReminderHoursBefore")} /></label>
+          <label>Mark missed after (minutes past start)<input type="number" value={s.sessionMissedGraceMinutes} onChange={num("sessionMissedGraceMinutes")} /></label>
+        </div>
+        <div className="muted small">A session not marked attended by then is marked missed, and the student, parent and CRO are told.</div>
+      </div>
     </div>
   );
 }
