@@ -1,0 +1,28 @@
+# Optional. SQLite needs nothing; this is for running against Postgres.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: alcovia
+      POSTGRES_USER: alcovia
+      POSTGRES_PASSWORD: alcovia
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  api:
+    build: ./backend
+    environment:
+      Database__Provider: Postgres
+      ConnectionStrings__Default: Host=postgres;Database=alcovia;Username=alcovia;Password=alcovia
+      App__WebBaseUrl: http://localhost:5173
+      App__ApiBaseUrl: http://localhost:5080
+      ASPNETCORE_URLS: http://+:5080
+    ports:
+      - "5080:5080"
+    depends_on:
+      - postgres
+
+volumes:
+  pgdata:

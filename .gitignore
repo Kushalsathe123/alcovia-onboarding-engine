@@ -1,0 +1,12 @@
+bin/
+obj/
+node_modules/
+dist/
+*.db
+*.db-shm
+*.db-wal
+backend/src/Alcovia.Api/Data/
+.vs/
+.idea/
+*.user
+*.tsbuildinfo

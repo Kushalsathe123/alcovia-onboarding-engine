@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure domain logic: no EF, no ASP.NET. Everything here is unit-testable. -->
+</Project>
