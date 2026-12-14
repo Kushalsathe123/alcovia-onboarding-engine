@@ -14,6 +14,8 @@ cd backend && dotnet test                         # quiet hours, idempotency, la
 
 Open http://localhost:5173 and sign in as `admin@alcovia.test` / `admin123` (CRO: `priya.cro@alcovia.test` / `cro123`). **Demo tools** sends a signed Razorpay webhook 3 times at once and moves the clock. Set it to 19:30 IST and the first reminder (due 23:30) moves to 08:00–08:20. The **Outbox** has the parent's form link and the app link; the app login code is `123456`. For Postgres: `docker compose up -d postgres`, then run with `ASPNETCORE_ENVIRONMENT=Postgres`.
 
+**Hosting.** API: any always-on Docker host (e.g. Railway) from `backend/`, with a volume at `/app/Data` (database and link keys). Set `App__WebBaseUrl`, `App__ApiBaseUrl`, `Jwt__SigningKey` and `Razorpay__WebhookSecret`; it listens on `$PORT`, and `/health/ready` is the health check. Web: Vercel (or any static host) from `frontend/` with `VITE_API_URL` set to the API URL; `vercel.json` routes app pages to `index.html`.
+
 ## Assumptions
 
 - One parent per student. A payment for a student already in the pipeline (same parent phone and name) is recorded as a conversion and does not restart onboarding.

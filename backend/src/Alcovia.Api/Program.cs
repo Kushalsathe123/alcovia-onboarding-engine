@@ -12,6 +12,10 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
+// Hosts such as Railway, Render and Fly say which port to listen on through PORT.
+if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+
 Directory.CreateDirectory(Path.Combine(builder.Environment.ContentRootPath, "Data"));
 
 builder.Services.AddAlcoviaEngine(config, runWorkers: config.GetValue("App:RunWorkers", true));
