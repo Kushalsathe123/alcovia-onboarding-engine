@@ -87,6 +87,9 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
 
 var app = builder.Build();
 
+app.Logger.LogWarning("Message providers: {Providers}", string.Join(", ",
+    app.Services.GetRequiredService<Alcovia.Infrastructure.Providers.ProviderRegistry>().Describe().Select(kv => $"{kv.Key}={kv.Value}")));
+
 // Create or migrate the schema, seed defaults, and restore the demo clock before workers start.
 using (var scope = app.Services.CreateScope())
 {

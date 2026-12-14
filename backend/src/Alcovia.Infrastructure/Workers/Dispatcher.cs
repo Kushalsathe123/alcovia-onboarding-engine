@@ -155,7 +155,7 @@ public sealed class Dispatcher(IServiceScopeFactory scopes, IClock clock, Worker
                 n.LastError = result.Error;
                 if (result.Outcome == SendOutcome.PermanentError && n.Recipient == Recipient.Parent && student.Parent is not null)
                 {
-                    if (n.Channel == Channel.Email) student.Parent.EmailStatus = ContactStatus.Bounced;
+                    if (n.Channel == Channel.Email && result.ErrorCode == "hard_bounce") student.Parent.EmailStatus = ContactStatus.Bounced;
                     else if (result.ErrorCode == "invalid_number") student.Parent.PhoneStatus = ContactStatus.Invalid;
                 }
                 var fallback = await outbox.CreateFallbackAsync(db, n, student, cfg);

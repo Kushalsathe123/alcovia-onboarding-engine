@@ -74,10 +74,16 @@ public sealed class MockMessageProvider(Channel channel, MockProviderState state
     }
 }
 
+/// <summary>A channel with no provider is switched off: the outbox skips it and moves to the next channel.</summary>
 public sealed class ProviderRegistry(IEnumerable<IMessageProvider> providers)
 {
     private readonly Dictionary<Channel, IMessageProvider> _byChannel = providers.ToDictionary(p => p.Channel);
 
+    public bool IsEnabled(Channel c) => _byChannel.ContainsKey(c);
+
     public IMessageProvider For(Channel c) =>
         _byChannel.TryGetValue(c, out var p) ? p : throw new InvalidOperationException($"No provider registered for {c}.");
+
+    public IReadOnlyDictionary<Channel, string> Describe() =>
+        Enum.GetValues<Channel>().ToDictionary(c => c, c => _byChannel.TryGetValue(c, out var p) ? p.GetType().Name.Replace("Provider", "") : "Off");
 }

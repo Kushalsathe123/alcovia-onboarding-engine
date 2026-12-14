@@ -1,5 +1,6 @@
 using Alcovia.Domain;
 using Alcovia.Infrastructure.Data;
+using Alcovia.Infrastructure.Providers;
 using Microsoft.EntityFrameworkCore;
 
 namespace Alcovia.Infrastructure.Services;
@@ -19,7 +20,7 @@ public sealed record OutboxRequest(
 /// caller's SaveChanges commits the messages together with the state change that caused them, and the
 /// Dispatcher sends them later. A deterministic DedupeKey + UNIQUE index means a message can't be queued twice.
 /// </summary>
-public sealed class Outbox(IClock clock)
+public sealed class Outbox(IClock clock, ProviderRegistry providers)
 {
     public async Task<List<Notification>> EnqueueAsync(AppDbContext db, OutboxRequest r)
     {
@@ -131,7 +132,7 @@ public sealed class Outbox(IClock clock)
         ["stage"] = StageRules.Describe(s.Stage)
     };
 
-    private static List<Channel> PickChannels(Student s, Recipient r, EngineSettings cfg, bool alsoEmail)
+    private List<Channel> PickChannels(Student s, Recipient r, EngineSettings cfg, bool alsoEmail)
     {
         switch (r)
         {
@@ -152,7 +153,7 @@ public sealed class Outbox(IClock clock)
         }
     }
 
-    private static bool Usable(Student s, Recipient r, Channel c) => r switch
+    private bool Usable(Student s, Recipient r, Channel c) => providers.IsEnabled(c) && r switch
     {
         Recipient.Parent when s.Parent is null => false,
         Recipient.Parent => c == Channel.Email
@@ -171,10 +172,10 @@ public sealed class Outbox(IClock clock)
         _ => ""
     };
 
-    private static Channel DefaultChannel(Recipient r, EngineSettings cfg) => r switch
+    private Channel DefaultChannel(Recipient r, EngineSettings cfg) => r switch
     {
-        Recipient.Parent => cfg.ParentChannelOrder.FirstOrDefault(),
-        Recipient.Student => cfg.StudentChannelOrder.FirstOrDefault(),
+        Recipient.Parent => cfg.ParentChannelOrder.Where(providers.IsEnabled).DefaultIfEmpty(cfg.ParentChannelOrder.FirstOrDefault()).First(),
+        Recipient.Student => cfg.StudentChannelOrder.Where(providers.IsEnabled).DefaultIfEmpty(cfg.StudentChannelOrder.FirstOrDefault()).First(),
         _ => Channel.Email
     };
 

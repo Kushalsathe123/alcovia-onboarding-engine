@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Alcovia.Domain;
 using Alcovia.Infrastructure.Data;
+using Alcovia.Infrastructure.Providers;
 using Alcovia.Infrastructure.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,9 @@ namespace Alcovia.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/webhooks")]
-public class WebhooksController(AppDbContext db, RazorpayWebhookHandler razorpay, IClock clock) : ApiController
+public class WebhooksController(
+    AppDbContext db, RazorpayWebhookHandler razorpay, IClock clock, Outbox outbox, SettingsService settings,
+    ProviderSettings providerSettings, IConfiguration config) : ApiController
 {
     /// <summary>Razorpay payment.captured. Signature first, then idempotent enrollment. Duplicates return 200.</summary>
     [HttpPost("razorpay")]
@@ -32,31 +35,63 @@ public class WebhooksController(AppDbContext db, RazorpayWebhookHandler razorpay
     public async Task<IActionResult> Receipt(string provider, DeliveryReceipt receipt)
     {
         // Real providers sign receipts too; verification would go here per provider.
-        var n = await db.Notifications.Include(x => x.Student).ThenInclude(s => s!.Parent)
-                    .FirstOrDefaultAsync(x => x.ProviderMessageId == receipt.ProviderMessageId);
-        if (n is null) return Ok(new { ignored = true });   // 200 so the provider stops retrying
+        var updated = await ApplyReceiptAsync(receipt.ProviderMessageId, receipt.Status.ToLowerInvariant(), receipt.Error);
+        return Ok(new { updated });   // 200 even when unknown, so the provider stops retrying
+    }
+
+    /// <summary>
+    /// Twilio SMS status callback (form-encoded). Verified with X-Twilio-Signature against the public URL
+    /// we gave Twilio. undelivered/failed falls back to the next channel, or shows in Needs attention.
+    /// </summary>
+    [HttpPost("twilio")]
+    [Consumes("application/x-www-form-urlencoded")]
+    public async Task<IActionResult> Twilio()
+    {
+        var form = await Request.ReadFormAsync();
+        var url = $"{(config["App:ApiBaseUrl"] ?? "").TrimEnd('/')}/api/v1/webhooks/twilio";
+        if (!TwilioSignature.IsValid(providerSettings.Twilio.AuthToken, url,
+                form.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), Request.Headers["X-Twilio-Signature"].ToString()))
+            throw new AppException(401, "Invalid signature");
+
+        var sid = form["MessageSid"].ToString();
+        var status = form["MessageStatus"].ToString().ToLowerInvariant();
+        var errorCode = form["ErrorCode"].ToString();
+        var mapped = status switch { "delivered" => "delivered", "undelivered" or "failed" => "failed", _ => null };
+        if (mapped is null || string.IsNullOrEmpty(sid)) return Ok(new { ignored = true });   // queued/sent: nothing to record
+        var updated = await ApplyReceiptAsync(sid, mapped, mapped == "failed" ? $"Twilio {status}{(errorCode.Length > 0 ? $" (error {errorCode})" : "")}" : null);
+        return Ok(new { updated });
+    }
+
+    private async Task<bool> ApplyReceiptAsync(string providerMessageId, string status, string? error)
+    {
+        var n = await db.Notifications.FirstOrDefaultAsync(x => x.ProviderMessageId == providerMessageId);
+        if (n is null) return false;
+        var student = await db.Students.Include(s => s.Parent).Include(s => s.Cro).FirstAsync(s => s.Id == n.StudentId);
 
         var now = clock.UtcNow;
-        switch (receipt.Status.ToLowerInvariant())
+        switch (status)
         {
             case "delivered":
                 if (n.Status is NotificationStatus.Sent) { n.Status = NotificationStatus.Delivered; n.DeliveredAt = now; }
                 break;
             case "failed":
             case "bounced":
-                n.Status = NotificationStatus.Dead;
-                n.LastError = receipt.Error ?? $"Provider reported {receipt.Status}";
-                if (receipt.Status.Equals("bounced", StringComparison.OrdinalIgnoreCase) && n.Recipient == Recipient.Parent && n.Student?.Parent is { } p)
+                if (n.Status is not (NotificationStatus.Sent or NotificationStatus.Delivered)) break;   // already handled
+                n.LastError = error ?? $"Provider reported {status}";
+                if (status == "bounced" && n.Recipient == Recipient.Parent && student.Parent is { } p)
                     p.EmailStatus = ContactStatus.Bounced;
+                var (cfg, _) = await settings.GetAsync(db);
+                var fallback = await outbox.CreateFallbackAsync(db, n, student, cfg);
+                n.Status = fallback is null ? NotificationStatus.Dead : NotificationStatus.Failed;
+                if (fallback is null) n.LastError += " No other channel left.";
                 break;
         }
         db.NotificationAttempts.Add(new NotificationAttempt
         {
-            NotificationId = n.Id, AttemptNo = n.Attempts, At = now, Outcome = $"receipt_{receipt.Status.ToLowerInvariant()}",
-            ErrorMessage = receipt.Error
+            NotificationId = n.Id, AttemptNo = n.Attempts, At = now, Outcome = $"receipt_{status}", ErrorMessage = error
         });
         await db.SaveChangesAsync();
-        return Ok(new { updated = true });
+        return true;
     }
 }
 

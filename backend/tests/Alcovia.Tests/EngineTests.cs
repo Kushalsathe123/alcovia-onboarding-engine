@@ -19,7 +19,7 @@ public sealed class EngineFixture : IAsyncDisposable
     private readonly SqliteConnection _keepAlive;
     public ServiceProvider Services { get; }
 
-    public EngineFixture()
+    public EngineFixture(Dictionary<string, string?>? extraConfig = null)
     {
         var cs = $"Data Source=file:test-{Guid.NewGuid():N}?mode=memory&cache=shared";
         _keepAlive = new SqliteConnection(cs);
@@ -31,7 +31,7 @@ public sealed class EngineFixture : IAsyncDisposable
             ["ConnectionStrings:Default"] = cs,
             ["App:WebBaseUrl"] = "http://web.test",
             ["App:ApiBaseUrl"] = "http://api.test"
-        }).Build();
+        }).AddInMemoryCollection(extraConfig ?? new()).Build();
 
         var services = new ServiceCollection();
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
